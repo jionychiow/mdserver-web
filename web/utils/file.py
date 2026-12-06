@@ -612,8 +612,10 @@ def safe_resolve(path, allow_roots=None):
         real = os.path.realpath(raw)
     except Exception:
         return None
+    # 面板以 root 运行，管理员需要访问 /root 下的模型/数据，故不拒绝 /root。
+    # 仍阻断会直接破坏系统运行的目录；面板接口本身有登录鉴权。
     deny_roots = (
-        '/etc', '/root', '/boot', '/bin', '/sbin', '/usr',
+        '/etc', '/boot', '/bin', '/sbin', '/usr',
         '/lib', '/lib32', '/lib64', '/proc', '/sys', '/dev',
         '/run', '/var/spool', '/var/lib',
     )
@@ -677,8 +679,10 @@ def isSafeSavePath(path):
         return False
 
     # 系统敏感目录一律禁止写入
+    # 面板以 root 运行，管理员需要访问 /root 下的模型/数据，故不拒绝 /root。
+    # 仍阻断会直接破坏系统运行的目录；面板接口本身有登录鉴权。
     deny_roots = (
-        '/etc', '/root', '/boot', '/bin', '/sbin', '/usr',
+        '/etc', '/boot', '/bin', '/sbin', '/usr',
         '/lib', '/lib32', '/lib64', '/proc', '/sys', '/dev',
         '/run', '/var/spool', '/var/lib',
     )
@@ -691,6 +695,7 @@ def isSafeSavePath(path):
         mw.getServerDir(),
         mw.getBackupDir(),
         mw.getLogsDir(),
+        os.path.expanduser('~'),
     ]
     # 站点自定义目录
     try:
