@@ -71,6 +71,8 @@ except Exception:
 try:
     app.config['MAX_FORM_MEMORY_SIZE'] = 100 * 1024 * 1024
     app.config['MAX_FORM_PARTS'] = 10000
+    # 大文件走分片上传（每片 8MB），单请求实体上限只需覆盖分片即可
+    app.config['MAX_CONTENT_LENGTH'] = 32 * 1024 * 1024
 except Exception:
     pass
 
@@ -224,7 +226,7 @@ def requestAfter(response):
         # 文件上传为串行多请求：若每次上传完成都轮换 token，浏览器 cookie 写入与
         # 下一个请求读取存在竞态，会让后续文件上传偶发 403 "上传错误"。
         # 上传接口沿用现有 token（双提交校验仍然生效），不在此轮换。
-        if path == '/files/upload_file' and existing_token:
+        if path in ('/files/upload_file', '/files/upload_chunk') and existing_token:
             csrf_mw.push_token(existing_token)
         else:
             token = csrf_mw.generate_token()  # 危险请求后轮换
@@ -239,6 +241,31 @@ def requestAfter(response):
         csrf_mw.push_token(existing_token)
 
     return response
+
+
+@app.errorhandler(400)
+def bad_request(error):
+    if request.path.startswith('/files/'):
+        return Response(mw.returnJson(False, '请求格式错误: ' + str(error)), 400,
+                        mimetype='application/json; charset=utf-8')
+    return error
+
+
+@app.errorhandler(413)
+def request_entity_too_large(error):
+    if request.path.startswith('/files/'):
+        return Response(mw.returnJson(False, '上传内容过大，请分片上传或压缩后重试'), 413,
+                        mimetype='application/json; charset=utf-8')
+    return error
+
+
+@app.errorhandler(500)
+def internal_error(error):
+    app.logger.exception('Unhandled error on %s', request.path)
+    if request.path.startswith('/files/'):
+        return Response(mw.returnJson(False, '服务端处理失败，请查看 logs/panel_error.log'), 500,
+                        mimetype='application/json; charset=utf-8')
+    return error
 
 
 @app.errorhandler(404)

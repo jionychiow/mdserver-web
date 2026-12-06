@@ -15,7 +15,13 @@ import time
 import shutil
 import json
 import base64
+import hashlib
+import stat
 import subprocess
+try:
+    import fcntl
+except ImportError:
+    fcntl = None
 
 import core.mw as mw
 import thisdb
@@ -88,6 +94,96 @@ def uploadSegment(path,name,size,start,dir_mode,file_mode,b64_data,upload_files)
     msg = mw.getInfo('上传文件[{1}] 到 [{2}]成功!', (new_name, path))
     mw.writeLog('文件管理', msg)
     return mw.returnData(True, '上传成功!', f_size)
+
+
+def uploadChunk(path, name, size, offset, data):
+    """分片上传：把每个分片追加到临时文件，全部到齐后原子落盘。
+    返回 data = {'offset': 已写入字节, 'complete': 是否完成}。
+    若客户端 offset 与服务端已写入字节不一致，返回当前 offset 让客户端续传。
+    """
+    try:
+        size = int(size)
+        offset = int(offset)
+    except Exception:
+        return mw.returnData(False, '非法的分片参数!')
+    if size <= 0 or offset < 0 or offset > size:
+        return mw.returnData(False, '非法的分片参数!')
+    if data is None:
+        data = b''
+    if len(data) > 32 * 1024 * 1024 or offset + len(data) > size:
+        return mw.returnData(False, '分片大小超出限制!')
+    if not mw.fileNameCheck(name):
+        return mw.returnData(False, '文件名中不能包含特殊字符!')
+    # 文件名必须是纯文件名，禁止 ../ 等路径穿越（分片接口直接在查询串里收 name）
+    name = os.path.basename(name)
+    if not name or name in ('.', '..') or '/' in name or '\\' in name:
+        return mw.returnData(False, '非法的文件名!')
+
+    resolved = safe_resolve(path)
+    if resolved is None:
+        return mw.returnData(False, '非法的上传目录!')
+    path = resolved
+    try:
+        if not os.path.isdir(path):
+            os.makedirs(path, 0o755)
+        tmp_dir = os.path.join(path, '.upload_chunks')
+        if not os.path.isdir(tmp_dir):
+            os.makedirs(tmp_dir, 0o700)
+
+        # 用 文件名+总大小 做临时文件名，避免特殊字符与同名冲突
+        digest = hashlib.sha256((name + '\0' + str(size)).encode('utf-8')).hexdigest()
+        tmp_path = os.path.join(tmp_dir, digest + '.part')
+        lock_path = tmp_path + '.lock'
+        lock_f = open(lock_path, 'a+b')
+        if fcntl:
+            fcntl.flock(lock_f.fileno(), fcntl.LOCK_EX)
+        try:
+            current = os.path.getsize(tmp_path) if os.path.exists(tmp_path) else 0
+            if offset != current:
+                return mw.returnData(True, 'offset', {'offset': current, 'complete': False})
+
+            with open(tmp_path, 'ab') as fp:
+                fp.write(data)
+                fp.flush()
+            total = os.path.getsize(tmp_path)
+
+            if total < size:
+                return mw.returnData(True, 'ok', {'offset': total, 'complete': False})
+
+            target = os.path.join(path, name)
+            if os.path.exists(target) and not os.access(target, os.W_OK):
+                chattr = shutil.which('chattr')
+                if chattr:
+                    subprocess.run([chattr, '-i', '--', target],
+                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                os.chmod(target, 0o600)
+            # 同一目录内原子替换，避免出现半截文件
+            os.replace(tmp_path, target)
+
+            p_stat = os.stat(path)
+            try:
+                os.chown(target, p_stat.st_uid, p_stat.st_gid)
+            except Exception:
+                pass
+            try:
+                os.chmod(target, stat.S_IMODE(p_stat.st_mode))
+            except Exception:
+                pass
+            try:
+                os.remove(lock_path)
+            except Exception:
+                pass
+
+            msg = mw.getInfo('上传文件[{1}] 到 [{2}]成功!', (target, path))
+            mw.writeLog('文件管理', msg)
+            return mw.returnData(True, '上传成功!', {
+                'offset': total, 'complete': True, 'path': target})
+        finally:
+            if fcntl:
+                fcntl.flock(lock_f.fileno(), fcntl.LOCK_UN)
+            lock_f.close()
+    except Exception as e:
+        return mw.returnData(False, '分片保存失败:' + str(e))
 
 
 def mvFile(sfile, dfile):
@@ -503,10 +599,17 @@ def checkDir(path):
         mw.getRootDir())
     return not path in sense_dir
 
-# 统一的安全路径解析：只允许面板业务目录，阻断 /etc、/root 等系统路径与 ../ 穿越
+# 统一的安全路径解析：
+# 1) 阻断 /etc、/root、/proc 等敏感系统目录与 ../ 穿越；
+# 2) 文件管理器本身允许浏览整块磁盘（get_dir 不过滤路径），上传/下载/删除若只放行
+#    /www 等少数目录，就会出现“能浏览、上传却报成功但文件不存在”的不一致。
+#    因此默认放行所有非敏感绝对路径；只有显式传入 allow_roots 的调用点才收窄范围。
 def safe_resolve(path, allow_roots=None):
+    raw = path or ''
+    if not os.path.isabs(raw):
+        return None
     try:
-        real = os.path.realpath(path or '')
+        real = os.path.realpath(raw)
     except Exception:
         return None
     deny_roots = (
@@ -518,16 +621,7 @@ def safe_resolve(path, allow_roots=None):
         if real == d or real.startswith(d + os.sep):
             return None
     if allow_roots is None:
-        allow_roots = [
-            mw.getWwwDir(), mw.getServerDir(),
-            mw.getBackupDir(), mw.getLogsDir(),
-        ]
-        try:
-            for s in mw.M('sites').field('path').select():
-                if s.get('path'):
-                    allow_roots.append(s['path'])
-        except Exception:
-            pass
+        return real
     for root in allow_roots:
         if not root:
             continue

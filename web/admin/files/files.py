@@ -243,6 +243,19 @@ def upload_file():
     return mw.returnData(True, '上传成功!')
 
 
+# 大文件分片上传：每次只提交一个小分片，避免 360MB 单请求超时/断流
+@blueprint.route('/upload_chunk', endpoint='upload_chunk', methods=['POST'])
+@panel_login_required
+def upload_chunk():
+    path = request.args.get('path', '')
+    name = request.args.get('name', '')
+    size = request.args.get('size', '')
+    offset = request.args.get('offset', '')
+    # 分片走原始二进制 body，不经 multipart，减少内存与临时文件开销
+    data = request.get_data(cache=False)
+    return file.uploadChunk(path, name, size, offset, data)
+
+
 # 上传文件
 @blueprint.route('/upload_segment', endpoint='upload_segment', methods=['POST'])
 @panel_login_required

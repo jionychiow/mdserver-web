@@ -10,14 +10,15 @@ MyAjax.prototype.handle = function(d, f) {
 			var e = this.serverdata = d.responseText.replace(/(^\s*)|(\s*$)/g, "");
 			"function" == typeof f.success && f.success(e)
 		} else {
-			this.erromsg = d.status, "function" == typeof f.error && f.error(d.status)
+			// 把完整 xhr 交给调用方，才能看到状态码、状态文字与后端返回的错误原因
+			this.erromsg = d.status, "function" == typeof f.error && f.error(d)
 		}
 	} else {
 		if(0 == d.readyState) {
 			if(this.stop === !0) {
 				return
 			}
-			f.timeout && f.async && (clearTimeout(this.timeout), this.timeout = !1), this.erromsg = d.readyState, this.transit = !0, "function" == typeof f.error && f.error(d.readyState)
+			f.timeout && f.async && (clearTimeout(this.timeout), this.timeout = !1), this.erromsg = d.readyState, this.transit = !0, "function" == typeof f.error && f.error(d)
 		}
 	}
 }, MyAjax.prototype.out = function(b) {
@@ -49,6 +50,75 @@ MyAjax.prototype.handle = function(d, f) {
 	}
 	i.send(g[0]), j.async === !1 && l.handle(i, j)
 };
+
+// 大文件分片上传：每片 8MB，失败自动重试，服务端按 offset 断点续传。
+// 解决 360MB 模型文件一次性 POST 时的超时、断流、代理/网关体积限制。
+function uploadChunked(file, path, name, onProgress, onSuccess, onError) {
+	var CHUNK = 8 * 1024 * 1024;
+	var MAX_RETRY = 3;
+	var offset = 0, retry = 0, stopped = false;
+
+	function fail(msg) {
+		if (!stopped) { stopped = true; onError(msg); }
+	}
+	function done() {
+		if (!stopped) { stopped = true; onSuccess(); }
+	}
+	function sendNext() {
+		if (stopped) return;
+		if (offset >= file.size) { done(); return; }
+		var end = Math.min(offset + CHUNK, file.size);
+		var blob = file.slice(offset, end);
+		var xhr = new XMLHttpRequest();
+		xhr.open('POST', '/files/upload_chunk?path=' + encodeURIComponent(path)
+			+ '&name=' + encodeURIComponent(name)
+			+ '&size=' + file.size + '&offset=' + offset, true);
+		// 大文件可能上传很久，每片重新读取 cookie，避免 token 过期后 403
+		xhr.setRequestHeader('X-CSRF-Token', (document.cookie.match(/(?:^|;\s*)csrf_token=([^;]+)/)||[])[1]||'');
+		xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+		xhr.timeout = 300000;
+		xhr.upload.onprogress = function(e) {
+			if (e.lengthComputable) {
+				onProgress(Math.min(99, Math.floor((offset + e.loaded) / file.size * 100)));
+			}
+		};
+		xhr.onload = function() {
+			var ret = null;
+			try { ret = JSON.parse(xhr.responseText); } catch (_) {}
+			if (xhr.status === 200 && ret && ret.status === true) {
+				retry = 0;
+				var d = ret.data || {};
+				if (typeof d.offset === 'number' && d.offset !== offset) {
+					// 服务端已有更多/更少数据，按服务端实际偏移继续，避免重复或错位
+					offset = d.offset;
+					sendNext();
+					return;
+				}
+				offset = (typeof d.offset === 'number') ? d.offset : end;
+				onProgress(d.complete ? 100 : Math.floor(offset / file.size * 100));
+				if (d.complete) done(); else sendNext();
+				return;
+			}
+			var msg = (ret && ret.msg) ? ret.msg : ('HTTP ' + xhr.status + ' ' + (xhr.statusText || ''));
+			retry++;
+			if (retry > MAX_RETRY) { fail('上传失败:' + msg); return; }
+			setTimeout(sendNext, 1000 * retry);
+		};
+		function retryEvent(reason) {
+			retry++;
+			if (retry > MAX_RETRY) {
+				fail('上传失败:' + reason + '(HTTP ' + xhr.status + ')');
+				return;
+			}
+			setTimeout(sendNext, 1000 * retry);
+		}
+		xhr.onerror = function() { retryEvent('连接中断'); };
+		xhr.ontimeout = function() { retryEvent('分片超时'); };
+		xhr.onabort = function() { retryEvent('请求被取消'); };
+		try { xhr.send(blob); } catch (e) { retryEvent(e.message || String(e)); }
+	}
+	sendNext();
+}
 
 function uploadStart(d) {
 	var a = function(e) {
@@ -187,6 +257,34 @@ function uploadStart(d) {
 					d();
 				}
 			};
+			var finishOk = function(msg) {
+				h.SetTxt(i[e][1], msg || '已上传成功', "#005100");
+				h.str.serverdata = false;
+				h.ready(i, e + 1, g);
+				step();
+			};
+			var finishFail = function(msg) {
+				h.SetTxt(i[e][1], msg, "red");
+				h.str.serverdata = false;
+				h.ready(i, e + 1, g);
+				step();
+			};
+
+			// 超过 5MB 走分片上传，避免大模型文件单请求超时/断流
+			var oneFile = i[e][0];
+			if (oneFile && oneFile.size > 5 * 1024 * 1024) {
+				var uploadPath = document.getElementById('input-val').value;
+				h.SetTxt(i[e][1], '上传进度:0%', "#005100");
+				uploadChunked(oneFile, uploadPath, oneFile.name,
+					function(pct) {
+						h.SetTxt(i[e][1], '上传进度:' + pct + '%', "#005100");
+					},
+					function() { finishOk('已上传成功'); },
+					function(msg) { finishFail(msg); }
+				);
+				return;
+			}
+
 			this.str.carry({
 				url: this.url,
 				data: f,
@@ -209,22 +307,28 @@ function uploadStart(d) {
 					var ret = null;
 					try { ret = JSON.parse(j); } catch (_) {}
 					if (ret && ret.status === false) {
-						h.SetTxt(i[e][1], '上传失败:' + (ret.msg || '未知错误'), "red");
-						h.ready(i, e + 1, g);
-						step();
+						finishFail('上传失败:' + (ret.msg || '未知错误'));
 						return
 					}
-					h.SetTxt(i[e][1], '已上传成功', "#005100");
-					h.ready(i, e + 1, g);
-					step();
+					var saved = (ret && ret.data && ret.data.path) ? (' -> ' + ret.data.path) : '';
+					finishOk('已上传成功' + saved);
 				},
 				error: function(j) {
-					// 显示 HTTP 状态码，便于定位 413/500/504 等真实原因
+					// 显示 HTTP 状态码与后端返回原因，便于定位 413/403/500 等真实错误
 					var code = (j && j.status !== undefined) ? j.status : j;
-					h.SetTxt(i[e][1], lan.upload.up_err + '(HTTP ' + code + ')', "red");
-					h.str.serverdata = false;
-					h.ready(i, e + 1, g);
-					step();
+					var detail = '';
+					if (j && j.responseText) {
+						try {
+							var r = JSON.parse(j.responseText);
+							detail = r.msg ? (':' + r.msg) : '';
+						} catch (_) {
+							detail = j.statusText ? (':' + j.statusText) : '';
+						}
+					} else if (j && j.statusText) {
+						detail = ':' + j.statusText;
+					}
+					if (code === 0) detail = ':连接被中断，请重试';
+					finishFail(lan.upload.up_err + '(HTTP ' + code + ')' + detail);
 				},
 				cache: false
 			})
