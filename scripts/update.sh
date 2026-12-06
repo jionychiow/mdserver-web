@@ -324,10 +324,24 @@ echo "update mdserver-web code start"
 BACKUP_DIR=/www/backup/mdserver-web-$(date +%Y%m%d-%H%M%S)
 mkdir -p "$BACKUP_DIR" || { echo "创建备份目录失败，终止更新"; exit 1; }
 echo "备份现有代码到: ${BACKUP_DIR}/code-backup.tar.gz"
+# 面板运行时日志/数据库可能正被写入，tar 会返回 1(file changed as we read it)，
+# 但归档本身是完整的。排除活跃日志，并容忍退出码 1，最后用 -tzf 复核归档。
 tar -czf "${BACKUP_DIR}/code-backup.tar.gz" -C /www/server/mdserver-web \
     --exclude='./bin' --exclude='./lib' --exclude='./lib64' --exclude='./.git' \
-    --exclude='__pycache__' --exclude='*.pyc' . 2>/dev/null || {
-    echo "备份失败，终止更新（未改动任何代码）"; exit 1; }
+    --exclude='__pycache__' --exclude='*.pyc' --exclude='./logs' \
+    --exclude='./.upload_tmp' --warning=no-file-changed . \
+    > "${BACKUP_DIR}/tar.log" 2>&1
+TAR_RC=$?
+if [ "$TAR_RC" -ne 0 ] && [ "$TAR_RC" -ne 1 ]; then
+    echo "备份失败(tar=$TAR_RC)，终止更新（未改动任何代码）"
+    tail -n 20 "${BACKUP_DIR}/tar.log"
+    exit 1
+fi
+if ! tar -tzf "${BACKUP_DIR}/code-backup.tar.gz" >/dev/null 2>&1; then
+    echo "备份归档校验失败，终止更新（未改动任何代码）"
+    tail -n 20 "${BACKUP_DIR}/tar.log"
+    exit 1
+fi
 
 # 失败回滚：恢复更新前的完整代码快照
 restore_code(){
