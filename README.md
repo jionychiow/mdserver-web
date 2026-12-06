@@ -1,235 +1,70 @@
 <p align="center">
-  <img alt="logo" src="https://cdn.jsdelivr.net/gh/midoks/mdserver-web@latest/route/static/logo.png" height="140" />
+  <img alt="logo" src="https://raw.githubusercontent.com/jionychiow/mdserver-web/master/web/static/logo.png" height="140" />
   <h3 align="center">mdserver-web</h3>
-  <p align="center">一款简单Linux面板服务</p>
-  <p align="center">强烈推荐系统:debian</p>
+  <p align="center">一款简单的 Linux 面板服务 · 推荐 Debian 13</p>
 </p>
 
-### 简介
+## 简介
 
-简单的Linux面板,感谢BT.CN写出如此好的web管理软件。我一看到，就知道这是我一直想要的页面化管理方式。
-复制了后台管理界面，按照自己想要的方式写了一版。
+本仓库是 [jionychiow/mdserver-web](https://github.com/jionychiow/mdserver-web) 维护分支，基于 mdserver-web 上游代码，针对 Debian 13、Python 3.13、PHP 8.6、大模型文件上传和自动化安装脚本做了持续修复。
 
-![EulerOS](https://img.shields.io/badge/LINUX-EulerOS-blue?style=for-the-badge&logo=EulerOS)
-![Debian](https://img.shields.io/badge/LINUX-Debian-blue?style=for-the-badge&logo=Debian)
-![Ubuntu](https://img.shields.io/badge/LINUX-Ubuntu-blue?style=for-the-badge&logo=Ubuntu)
-![Fedora](https://img.shields.io/badge/LINUX-Fedora-blue?style=for-the-badge&logo=Fedora)
-![CentOS](https://img.shields.io/badge/LINUX-CentOS-blue?style=for-the-badge&logo=CentOS)
+- 提供 SSH 终端、网站/文件管理、插件化软件安装
+- 软件版本自动探测官方最新稳定版
+- 数据库通过面板源码安装，不依赖系统 apt 版本
 
+## 本分支的主要改动
 
-[![Wiki](https://img.shields.io/badge/MW-Wiki-red?style=for-the-badge&logo=wiki)](https://github.com/midoks/mdserver-web/wiki)
-[![jsdelivr](https://data.jsdelivr.com/v1/package/gh/midoks/mdserver-web/badge)](https://www.jsdelivr.com/package/gh/midoks/mdserver-web)
+- **Debian 13 兼容**：官方 deb822 源、DNS 修复；Python 3.13 使用内置 `tomllib`，依赖不写死旧版本
+- **下载链路**：优先 GitHub 直连，带实时进度、gzip/xz/zip/SHA256 校验、残包自动重下，失败后降级代理与国内镜像
+- **版本自适应**：PHP 8.6、OpenResty/OpenSSL、MariaDB/MySQL 自动识别官方最新稳定版
+- **文件上传**：大文件分片上传（8MB/片，断点续传），显示真实失败原因；文件管理器可访问 `/root`
+- **安全加固**：CSRF 双提交校验、路径穿越/SSRF/命令注入防护、插件回调禁用 `eval`
+- **脚本健壮性**：更新前备份并校验归档、安装完成后正常退出、全项目改用 `apt-get` 消除 CLI 警告
 
-* SSH终端工具
-* 面板收藏功能
-* 网站备份功能
-* 插件方式管理
+## 快速开始
 
-基本上可以使用,后续会继续优化!欢迎提供意见！
+### 安装
 
-- 吹水组 - https://t.me/mdserver_web
-- 交流论坛 - https://bbs.midoks.icu
-
-```
-如果出现问题，最好私给我面板信息。不要让我猜。如果不提供，不要提出问题，自行解决。  — 座右铭
-Talk is cheap, show me the code.  -- linus
+```bash
+MW_REPO_OWNER=jionychiow bash <(curl -fsSL https://raw.githubusercontent.com/jionychiow/mdserver-web/master/scripts/install.sh)
 ```
 
-- [兼容性测试报告](/compatibility.md)
-- [常用命令说明](/cmd.md) [ mw default ] [ mw dev ]
+### 更新
 
-### 特别赞助
-
-- [虚位以待](https://bbs.midoks.icu)
-
-### 主要插件介绍
-
-* OpenResty - 轻量级，占有内存少，并发能力强。
-* PHP[53-85] - PHP是世界上最好的编程语言。
-* MySQL - 一种关系数据库管理系统。
-* MariaDB - 是MySQL的一个重要分支。
-* MySQL[community] - 一种关系数据库管理系统。
-* MongoDB - 一种非关系NOSQL数据库管理系统。
-* PostgreSQL - 功能强大的开源数据库。
-* phpMyAdmin - 著名Web端MySQL管理工具。
-* Memcached - 一个高性能的分布式内存对象缓存系统。
-* Redis - 一个高性能的KV数据库。
-* PureFtpd - 一款专注于程序健壮和软件安全的免费FTP服务器软件。
-* Gogs - 一款极易搭建的自助Git服务。
-* Rsyncd - 通用同步服务。
-
-
-### 插件开发相关
-
-```
-插件文档还不完善，如果有不明白的地方提Issue! 我会尽力完善。
-如果你自己写了插件，想分享出来，也可以提Issue。
+```bash
+MW_REPO_OWNER=jionychiow bash <(curl -fsSL https://raw.githubusercontent.com/jionychiow/mdserver-web/master/scripts/update.sh)
 ```
 
-- 简单例子 - https://github.com/mw-plugin/simple-plugin 
-- 插件地址 - https://github.com/mw-plugin
-- 开发文档 - https://github.com/midoks/mdserver-web/wiki/插件开发
+> 请勿使用面板内的“更新”按钮：它会拉取上游 `midoks/mdserver-web` 代码，覆盖本分支的修复。
 
-## 其他插件
+### 卸载
 
-- OP鉴权 - https://github.com/mw-plugin/op_auth
-
-
-# Note
-
-```
-phpMyAdmin[4.4.15]支持MySQL[5.5-5.7]
-phpMyAdmin[5.2.1]支持MySQL[8.0+]
-
-PHP[53-72]支持phpMyAdmin[4.4.15]
-PHP[72-84]支持phpMyAdmin[5.2.1]
+```bash
+bash <(curl -fsSL https://raw.githubusercontent.com/jionychiow/mdserver-web/master/scripts/uninstall.sh)
 ```
 
-# 郑重声明
+## 常用命令
 
-不卖、不会监控(统计使用除外)、更不会注入病毒,大家使用方便(望大家不吝捐赠)。
-
-- https://www.youtube.com/watch?v=2taa5K-Jmmw
-
-
-# AD - VPS推荐 - 🙏
-
-| 服务商			| 	LOGO   |  推广地址  | 优惠码 |
-| ------------- |----------|-----------|-------|
-| digitalvirt	|[![digitalvirt](https://digitalvirt.com/templates/BlueWhite/img/logo-dark.svg)](https://digitalvirt.com/aff.php?aff=154) | https://digitalvirt.com/aff.php?aff=154 | mdserver-web |
-
-# Docker
-
-- 由[DDS-Derek](https://github.com/DDS-Derek)开发维护。
-- https://github.com/DDS-Derek/mdserver-web-Docker
-
-```
-docker run -itd --name mw-server --privileged=true -p 7200:7200 -p 80:80 -p 443:443 -p 888:888 ddsderek/mw-server:latest
+```bash
+mw            # 面板管理菜单
+mw default    # 查看面板地址、用户名与密码
+mw start      # 启动面板
+mw stop       # 停止面板
+mw restart    # 重启面板
 ```
 
+完整命令见 [cmd.md](cmd.md)。
 
-### 版本更新 0.19.0
+## 主要插件
 
-- 常规优化。
+OpenResty、PHP 8.6、MySQL、MariaDB、PostgreSQL、MongoDB、Redis、Memcached、phpMyAdmin、Pure-FTPd、Gogs、Rsync 等，均可在面板中安装与管理。
 
-### 增加在线更新支持。
+## 文档
 
-- 初始安装
+- [兼容性测试报告](compatibility.md)
+- [常用命令说明](cmd.md)
+- [安全说明](SECURITY.md)
 
-```
-bash <(curl --insecure -fsSL https://cdn.jsdelivr.net/gh/midoks/mdserver-web@latest/scripts/install.sh)
-```
+## 授权许可
 
-- 直接更新
-
-```
-bash <(curl --insecure -fsSL https://cdn.jsdelivr.net/gh/midoks/mdserver-web@latest/scripts/update.sh)
-```
-
-- 卸载脚本
-
-```
-wget --no-check-certificate -O uninstall.sh https://cdn.jsdelivr.net/gh/midoks/mdserver-web@latest/scripts/uninstall.sh && bash uninstall.sh
-```
-
-### 备用地址
-
-- 初始安装
-
-```
-
-bash <(curl --insecure -fsSL https://raw.githubusercontent.com/midoks/mdserver-web/dev/scripts/install.sh)
-bash <(curl --insecure -fsSL https://code.midoks.icu/midoks/mdserver-web/raw/branch/master/scripts/install.sh)
-```
-
-- 直接更新
-
-```
-bash <(curl --insecure -fsSL https://raw.githubusercontent.com/midoks/mdserver-web/master/scripts/update.sh)
-```
-
-- 卸载脚本
-
-```
-wget --no-check-certificate -O uninstall.sh https://raw.githubusercontent.com/midoks/mdserver-web/master/scripts/uninstall.sh && bash uninstall.sh
-```
-
-
-### 通用软件安装[命令行安装]
-
-- 需已经安装mdserver-web
-
-```
-bash <(curl --insecure -fsSL https://raw.githubusercontent.com/midoks/mdserver-web/dev/scripts/quick/app.sh)
-```
-
-
-### DEV使用
-
-```
-bash <(curl --insecure -fsSL https://raw.githubusercontent.com/midoks/mdserver-web/dev/scripts/install.sh)
-bash <(curl --insecure -fsSL https://raw.githubusercontent.com/midoks/mdserver-web/dev/scripts/update.sh)
-
-bash <(curl --insecure -fsSL https://raw.githubusercontent.com/midoks/mdserver-web/dev/scripts/install_dev.sh)
-bash <(curl --insecure -fsSL https://raw.githubusercontent.com/midoks/mdserver-web/dev/scripts/update_dev.sh)
-
-wget --no-check-certificate -O install.sh https://raw.githubusercontent.com/midoks/mdserver-web/dev/scripts/install.sh && bash install.sh
-
-wget --no-check-certificate -O uninstall.sh https://raw.githubusercontent.com/midoks/mdserver-web/dev/scripts/uninstall.sh && bash uninstall.sh
-
-bash <(curl --insecure -fsSL https://raw.githubusercontent.com/midoks/mdserver-web/dev/scripts/quick/debug.sh)
-
-bash <(curl --insecure -fsSL https://code.midoks.icu/midoks/mdserver-web/raw/branch/dev/scripts/install.sh)
-bash <(curl --insecure -fsSL https://code.midoks.icu/midoks/mdserver-web/raw/branch/dev/scripts/update.sh)
-
-bash <(curl --insecure -fsSL https://code.midoks.icu/midoks/mdserver-web/raw/branch/dev/scripts/install_dev.sh)
-bash <(curl --insecure -fsSL https://code.midoks.icu/midoks/mdserver-web/raw/branch/dev/scripts/update_dev.sh)
-```
-
-### 旧版安装/更新
-```
-curl --insecure -fsSL  https://raw.githubusercontent.com/midoks/mdserver-web/dev/scripts/old/install.sh | bash
-curl --insecure -fsSL  https://raw.githubusercontent.com/midoks/mdserver-web/dev/scripts/old/update.sh | bash
-```
-
-### 偶然问题
-- 在安装/更新时，突然出现python插件pip,psutil,可尝试如下解决方案
-```
-cd /www/server/mdserver-web rm -rf lib
-cd /www/server/mdserver-web && rm -rf lib64
-cd /www/server/mdserver-web && rm -rf bin
-cd /www/server/mdserver-web && rm -rf include
-
-mw update/mw update_dev/mw dev
-```
-
-### 捐赠地址 USDT（TRC20）
-
-TVbNgrpeGBGZVm5gTLa21ADP7RpnPFhjya
-
-日行一善，以后必定大富大贵
-
-
-### 支付宝赞助
-
-[![截图](https://cdn.jsdelivr.net/gh/midoks/mdserver-web@latest/route/static/img/alipay_zz.png)](https://cdn.jsdelivr.net/gh/midoks/mdserver-web@latest/route/static/img/alipay_zz.png)
-
-
-### 无图不真相
-
-[![截图](https://cdn.jsdelivr.net/gh/midoks/mdserver-web@latest/route/static/mdw.jpg)](https://cdn.jsdelivr.net/gh/midoks/mdserver-web@latest/route/static/mdw.jpg)
-
-
-### Stargazers over time
-
-[![Stargazers over time](https://starchart.cc/midoks/mdserver-web.svg)](https://starchart.cc/midoks/mdserver-web)
-
-
-### 感谢开发赞助
-
-[![digitalvirt](https://digitalvirt.com/templates/BlueWhite/img/logo-dark.svg)](https://digitalvirt.com/aff.php?aff=154)
-
-### 授权许可
-
-本项目采用 Apache 开源授权许可证，完整的授权说明已放置在 [LICENSE](https://github.com/midoks/mdserver-web/blob/master/LICENSE) 文件中。
-
+本项目采用 Apache-2.0 许可证，详见 [LICENSE](LICENSE)。
