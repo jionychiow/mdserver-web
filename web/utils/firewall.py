@@ -285,27 +285,43 @@ class Firewall(object):
             return mw.returnData(False, '重启sshd失败,尝试手动重启:service ssh restart!')
         return mw.returnData(True, '修改成功!')
 
+    def setFwIptables(self, status):
+        # Debian 13 默认没有 iptables.service；仅在该服务存在时切换
+        if status == '1':
+            mw.execShell('systemctl stop iptables.service 2>/dev/null')
+            mw.execShell('systemctl disable iptables.service 2>/dev/null')
+        else:
+            mw.execShell('systemctl enable --now iptables.service 2>/dev/null')
+
     def setFw(self, status):
+        # 没有防火墙后端时不能再假报成功，否则页面开关永远点不动
+        if not (self.__isIptables or self.__isUfw or self.__isFirewalld):
+            return mw.returnData(False,
+                '未检测到防火墙服务，请先安装 firewalld（推荐）或 ufw，然后重启面板!')
+
+        status = str(status)
         if self.__isIptables:
             self.setFwIptables(status)
-            return mw.returnData(True, '设置成功!')
-
-        if status == '1':
+        elif status == '1':
             if self.__isUfw:
                 mw.execShell('/usr/sbin/ufw disable')
             elif self.__isFirewalld:
                 mw.execShell('systemctl stop firewalld.service')
                 mw.execShell('systemctl disable firewalld.service')
-            else:
-                pass
         else:
             if self.__isUfw:
                 mw.execShell("echo 'y'| ufw enable")
             elif self.__isFirewalld:
                 mw.execShell('systemctl start firewalld.service')
                 mw.execShell('systemctl enable firewalld.service')
-            else:
-                pass
+
+        # 复核真实状态：命令执行了不等于服务真的起来了
+        expected = (status == '0')
+        if self.getFwStatus() != expected:
+            detail = 'firewalld' if self.__isFirewalld else ('ufw' if self.__isUfw else 'iptables')
+            return mw.returnData(False,
+                '防火墙状态未生效，请检查 %s 服务日志: systemctl status %s 或 journalctl -u %s'
+                % (detail, detail, detail))
         return mw.returnData(True, '设置成功!')
 
     def addAcceptPortCmd(self, port, protocol ='tcp'):
