@@ -186,9 +186,15 @@ function ping(status){
 				}
 				setTimeout(function(){window.location.reload();},3000);
 			} else {
-				layer.msg('连接服务器失败', {icon: 2});
+				// 后端业务失败会返回 status=false + msg（如无防火墙后端），
+				// 必须显示真实原因，不能统一报"连接服务器失败"误导为断网。
+				layer.msg(data['msg'] || '操作失败', {icon: 2, time: 5000});
 			}
-		},'json');
+		},'json').fail(function(xhr){
+			// 只有真正的网络/HTTP 错误才提示连接失败，并带上状态码便于定位
+			layer.closeAll();
+			layer.msg('连接服务器失败(HTTP ' + (xhr && xhr.status ? xhr.status : '?') + ')', {icon: 2});
+		});
 	},function(){
 		if(status == 1){
 			$("#noping").prop("checked",true);
@@ -220,9 +226,14 @@ function firewall(status){
 				layer.msg(data['msg'], {icon: 1});
 				setTimeout(function(){window.location.reload();},3000);
 			} else {
-				layer.msg('连接服务器失败', {icon: 2});
+				// 显示后端真实原因：无后端时后端会返回"未检测到防火墙服务..."，
+				// 而不是笼统的"连接服务器失败"。
+				layer.msg(data['msg'] || '操作失败', {icon: 2, time: 5000});
 			}
-		},'json');
+		},'json').fail(function(xhr){
+			layer.closeAll();
+			layer.msg('连接服务器失败(HTTP ' + (xhr && xhr.status ? xhr.status : '?') + ')', {icon: 2});
+		});
 	},function(){
 		if(status == 1){
 			$("#firewall_status").prop("checked",true);
