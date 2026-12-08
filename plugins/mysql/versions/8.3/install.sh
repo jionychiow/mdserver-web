@@ -108,18 +108,50 @@ Install_mysql()
 	fi
 
 
+	# 清理上次失败残留的 CMake 缓存（含错误的 WITH_SSL/OPENSSL_* 变量）
+	if [ -f "${mysqlDir}/mysql-${VERSION}/CMakeCache.txt" ];then
+		rm -f "${mysqlDir}/mysql-${VERSION}/CMakeCache.txt"
+	fi
 	if [ ! -d ${mysqlDir}/mysql-${VERSION} ];then
 		 cd ${mysqlDir} && tar -zxvf  ${mysqlDir}/mysql-boost-${VERSION}.tar.gz
 	fi
 
 	OPTIONS=''
-	##check openssl version
-	OPENSSL_VERSION=`openssl version|awk '{print $2}'|awk -F '.' '{print $1}'`
-	if [ "${OPENSSL_VERSION}" -ge "3" ];then
-		#openssl version to high
+	# 优先使用系统 OpenSSL 开发包：MySQL 8.0+ 原生支持 OpenSSL 3.x，CMake 用
+	# FIND_PACKAGE(OpenSSL) 定位；原逻辑硬用 ${serverPath}/lib/openssl，
+	# 一旦该路径缺 include/openssl/ssl.h 就会 FATAL（"Wrong option or path for WITH_SSL"）。
+	install_ssl_dev() {
+		case "$OSNAME" in
+			debian|ubuntu) apt-get install -y libssl-dev >/dev/null 2>&1 || true ;;
+			centos|fedora|rocky|alma) yum install -y openssl-devel >/dev/null 2>&1 || true ;;
+			opensuse) zypper install -y libopenssl-devel >/dev/null 2>&1 || true ;;
+			arch) pacman -Sy --noconfirm openssl >/dev/null 2>&1 || true ;;
+		esac
+	}
+	HAVE_SYS_SSL=0
+	if { command -v pkg-config >/dev/null 2>&1 && pkg-config --exists openssl; } || \
+	   [ -f /usr/include/openssl/ssl.h ] || [ -f /usr/include/x86_64-linux-gnu/openssl/ssl.h ]; then
+		HAVE_SYS_SSL=1
+	else
+		install_ssl_dev
+		if { command -v pkg-config >/dev/null 2>&1 && pkg-config --exists openssl; } || \
+		   [ -f /usr/include/openssl/ssl.h ] || [ -f /usr/include/x86_64-linux-gnu/openssl/ssl.h ]; then
+			HAVE_SYS_SSL=1
+		fi
+	fi
+	if [ "$HAVE_SYS_SSL" = "1" ];then
+		OPTIONS="-DWITH_SSL=system"
+	else
+		# 系统无开发包时兜底：编译自定义 OpenSSL，并校验产物完整后再传给 CMake
 		cd ${rootPath}/plugins/php/lib && /bin/bash openssl.sh
-		export PKG_CONFIG_PATH=$serverPath/lib/openssl/lib/pkgconfig
-		OPTIONS="-DWITH_SSL=${serverPath}/lib/openssl"
+		CUSTOM_SSL="${serverPath}/lib/openssl"
+		if [ -f "${CUSTOM_SSL}/include/openssl/ssl.h" ];then
+			export PKG_CONFIG_PATH="${CUSTOM_SSL}/lib/pkgconfig"
+			OPTIONS="-DWITH_SSL=${CUSTOM_SSL}"
+		else
+			echo "未找到 OpenSSL 开发包，且自定义 OpenSSL 编译未生成 ssl.h，终止安装"
+			exit 1
+		fi
 	fi
 
 	WHERE_DIR_GCC=/usr/bin/gcc

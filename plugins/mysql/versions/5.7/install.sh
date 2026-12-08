@@ -155,6 +155,10 @@ Install_mysql()
 	fi
 
 
+	# 清理上次失败残留的 CMake 缓存（含错误的 WITH_SSL/OPENSSL_* 变量）
+	if [ -f "${mysqlDir}/mysql-${VERSION}/CMakeCache.txt" ];then
+		rm -f "${mysqlDir}/mysql-${VERSION}/CMakeCache.txt"
+	fi
 	if [ ! -d ${mysqlDir}/mysql-${VERSION} ];then
 		 cd ${mysqlDir} && tar -zxvf  ${mysqlDir}/mysql-boost-${VERSION}.tar.gz
 	fi
