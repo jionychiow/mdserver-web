@@ -34,18 +34,37 @@ class Firewall(object):
             with Firewall._instance_lock:
                 if not hasattr(Firewall, "_instance"):
                     Firewall._instance = Firewall(*args, **kwargs)
+        # 每次取实例都重新探测后端：用户可能在面板运行期间装了 firewalld，
+        # 单例的 __init__ 只跑一次会认成"无防火墙"，导致面板开关永远点不动。
+        Firewall._instance._detect()
         return Firewall._instance
 
-    def __init__(self):
-        iptables_file = mw.systemdCfgDir() + '/iptables.service'
-        if os.path.exists('/usr/sbin/firewalld'):
-            self.__isFirewalld = True
-        elif os.path.exists('/usr/sbin/ufw'):
-            self.__isUfw = True
-        elif os.path.exists(iptables_file):
-            self.__isIptables = True
-        elif mw.isAppleSystem():
+    def _detect(self):
+        """自动识别系统实际使用的防火墙后端，优先级 firewalld > ufw > iptables。
+        用 command -v 而非硬编码路径，兼容 Debian 12+ 的 /usr/sbin -> /usr/bin 合并。
+        安装/卸载防火墙后无需重启面板，下次操作即自动生效。"""
+        if mw.isAppleSystem():
             self.__isMac = True
+            self.__isFirewalld = self.__isUfw = self.__isIptables = False
+            return
+        self.__isMac = False
+        try:
+            if mw.execShell("command -v firewall-cmd >/dev/null 2>&1 && echo y")[0].strip() == 'y':
+                self.__isFirewalld, self.__isUfw, self.__isIptables = True, False, False
+                return
+            if mw.execShell("command -v ufw >/dev/null 2>&1 && echo y")[0].strip() == 'y':
+                self.__isFirewalld, self.__isUfw, self.__isIptables = False, True, False
+                return
+            iptables_file = mw.systemdCfgDir() + '/iptables.service'
+            if mw.execShell("command -v iptables >/dev/null 2>&1 && echo y")[0].strip() == 'y' or os.path.exists(iptables_file):
+                self.__isFirewalld, self.__isUfw, self.__isIptables = False, False, True
+                return
+        except Exception:
+            pass
+        self.__isFirewalld = self.__isUfw = self.__isIptables = False
+
+    def __init__(self):
+        self._detect()
 
     # 自动识别防火墙配置 | Automatically identify firewall
     def aIF(self):
@@ -150,24 +169,21 @@ class Firewall(object):
         return True
 
     def getFwStatus(self):
-        if self.__isUfw:
+        self._detect()
+        if self.__isFirewalld:
+            # 用 systemctl is-active 作权威判断；ps -ef|grep 会误判重启中的进程
+            data = mw.execShell("systemctl is-active firewalld 2>/dev/null")
+            return data[0].strip() == 'active'
+        elif self.__isUfw:
             cmd = "/usr/sbin/ufw status| grep Status | awk -F ':' '{print $2}'"
             data = mw.execShell(cmd)
             if data[0].strip() == 'inactive':
                 return False
             return True
         elif self.__isIptables:
-            cmd = "systemctl status iptables | grep 'inactive'"
+            cmd = "systemctl is-active iptables.service 2>/dev/null"
             data = mw.execShell(cmd)
-            if data[0] != '':
-                return False
-            return True
-        elif self.__isFirewalld:
-            cmd = "ps -ef|grep firewalld |grep -v grep | awk '{print $2}'"
-            data = mw.execShell(cmd)
-            if data[0] == '':
-                return False
-            return True
+            return data[0].strip() == 'active'
         else:
             return False
 
@@ -294,30 +310,42 @@ class Firewall(object):
             mw.execShell('systemctl enable --now iptables.service 2>/dev/null')
 
     def setFw(self, status):
+        self._detect()
         # 没有防火墙后端时不能再假报成功，否则页面开关永远点不动
         if not (self.__isIptables or self.__isUfw or self.__isFirewalld):
             return mw.returnData(False,
-                '未检测到防火墙服务，请先安装 firewalld（推荐）或 ufw，然后重启面板!')
+                '未检测到防火墙服务，面板会自动识别 firewalld/ufw/iptables；'
+                '如需防火墙请先安装其一（firewalld 推荐），装好后无需重启面板，直接操作即可!')
 
         status = str(status)
-        if self.__isIptables:
-            self.setFwIptables(status)
-        elif status == '1':
-            if self.__isUfw:
+        if status == '1':
+            # 禁用
+            if self.__isFirewalld:
+                mw.execShell('systemctl disable --now firewalld.service')
+            elif self.__isUfw:
                 mw.execShell('/usr/sbin/ufw disable')
-            elif self.__isFirewalld:
-                mw.execShell('systemctl stop firewalld.service')
-                mw.execShell('systemctl disable firewalld.service')
+            elif self.__isIptables:
+                self.setFwIptables(status)
         else:
-            if self.__isUfw:
+            # 开启
+            if self.__isFirewalld:
+                # enable --now = 开机自启 + 立即启动，一步到位
+                mw.execShell('systemctl enable --now firewalld.service')
+            elif self.__isUfw:
                 mw.execShell("echo 'y'| ufw enable")
-            elif self.__isFirewalld:
-                mw.execShell('systemctl start firewalld.service')
-                mw.execShell('systemctl enable firewalld.service')
+            elif self.__isIptables:
+                self.setFwIptables(status)
 
-        # 复核真实状态：命令执行了不等于服务真的起来了
+        # 轮询复核：systemctl 启动/停止是异步的，给服务 6 秒收敛时间，
+        # 不再用执行后立刻 ps 的方式误判为失败。
         expected = (status == '0')
-        if self.getFwStatus() != expected:
+        ok = False
+        for _ in range(12):
+            if self.getFwStatus() == expected:
+                ok = True
+                break
+            time.sleep(0.5)
+        if not ok:
             detail = 'firewalld' if self.__isFirewalld else ('ufw' if self.__isUfw else 'iptables')
             return mw.returnData(False,
                 '防火墙状态未生效，请检查 %s 服务日志: systemctl status %s 或 journalctl -u %s'
@@ -366,9 +394,12 @@ class Firewall(object):
     def addAcceptPort(self, port, ps, stype,
         protocol='tcp'
     ):
+        self._detect()
+        # 防火墙没开时自动接管开启，不再直接失败返回（原来这里点一次只会开墙、不加规则）
         if not self.getFwStatus():
-            self.setFw(0)
-            return mw.returnData(False, '防火墙启动时,才能添加规则!')
+            started = self.setFw('0')
+            if not started.get('status'):
+                return mw.returnData(False, '防火墙启动失败，无法放行端口: ' + str(started.get('msg', '')))
 
         rep = r"^\d{1,5}(:\d{1,5})?$"
         if not re.fullmatch(rep, str(port)) or protocol not in ('tcp', 'udp', 'tcp/udp'):

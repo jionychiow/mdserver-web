@@ -20,6 +20,7 @@
 - **文件上传**：大文件分片上传（8MB/片，断点续传），显示真实失败原因；文件管理器可访问 `/root`
 - **安全加固**：CSRF 双提交校验、路径穿越/SSRF/命令注入防护、插件回调禁用 `eval`
 - **脚本健壮性**：更新前备份并校验归档、安装完成后正常退出、全项目改用 `apt-get` 消除 CLI 警告
+- **防火墙控制**：自动识别 firewalld/ufw/iptables（装卸后无需重启面板），开关轮询复核真实状态，放行端口自动接管，附自检脚本 `scripts/check_firewall.sh`
 
 ## 快速开始
 
@@ -54,6 +55,12 @@ mw restart    # 重启面板
 ```
 
 完整命令见 [cmd.md](cmd.md)。
+
+防火墙自检（确认面板认对了后端）：
+
+```bash
+bash /www/server/mdserver-web/scripts/check_firewall.sh
+```
 
 ## 主要插件
 
