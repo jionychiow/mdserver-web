@@ -34,7 +34,9 @@ mw_ver_refresh() { rm -rf "$MW_VER_CACHE_DIR" 2>/dev/null; mkdir -p "$MW_VER_CAC
 # 带缓存的取远程内容；第一个 URL 是官方源，其余为备用镜像
 _mw_ver_fetch() {
     local key="$1" cache="$MW_VER_CACHE_DIR/$1.cache" age=0 mt body u
-    shift 2
+    # 只移除 key；后面的全部是 URL（官方源 + 备用镜像）。
+    # 原为 shift 2，会把第一个 URL 也移走，导致 $@ 为空、所有版本探测恒失败。
+    shift 1
     if [ -f "$cache" ]; then
         mt=$(stat -c %Y "$cache" 2>/dev/null || stat -f %m "$cache" 2>/dev/null || echo 0)
         age=$(( $(date +%s) - mt ))
