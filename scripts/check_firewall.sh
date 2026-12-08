@@ -25,8 +25,12 @@ done
 echo ""
 echo "===== 2. 服务运行状态 ====="
 for s in firewalld ufw iptables nftables; do
-    st=$(systemctl is-active "$s" 2>/dev/null || echo "unknown")
-    en=$(systemctl is-enabled "$s" 2>/dev/null || echo "unknown")
+    # 不要用 `|| echo unknown`：systemctl 对未安装/未运行的服务返回非 0，
+    # 会把 "unknown" 拼进已输出的值里造成换行错乱。
+    st=$(systemctl is-active "$s" 2>/dev/null)
+    [ -z "$st" ] && st="not-found"
+    en=$(systemctl is-enabled "$s" 2>/dev/null)
+    [ -z "$en" ] && en="not-found"
     printf "  %-10s active=%-10s enabled=%s\n" "$s" "$st" "$en"
 done
 
@@ -59,6 +63,12 @@ elif command -v ufw >/dev/null 2>&1; then
     echo "  系统存在 ufw：面板应识别 ufw=True。"
 elif command -v iptables >/dev/null 2>&1 || [ -f /usr/lib/systemd/system/iptables.service ] || [ -f /lib/systemd/system/iptables.service ]; then
     echo "  系统仅有 iptables：面板应识别 iptables=True（需 iptables.service 才能开关）。"
+elif command -v nft >/dev/null 2>&1; then
+    echo "  系统仅安装了 nftables 工具（nft），但未安装 firewalld/ufw/iptables.service。"
+    echo "  nftables 是底层框架，面板需要 firewalld 这类前端才能开关与放行端口，"
+    echo '  所以面板识别为"无后端"、开关提示安装 firewalld，是正常行为。'
+    echo "  如需面板可控防火墙：apt-get update && apt-get install -y firewalld"
+    echo "  装完无需重启面板，重新打开防火墙页面即可自动识别。"
 else
     echo "  系统未检测到任何防火墙后端：面板开关会提示安装 firewalld，这是正常行为。"
     echo "  如需防火墙：apt-get update && apt-get install -y firewalld"
