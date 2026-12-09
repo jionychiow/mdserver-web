@@ -223,10 +223,10 @@ def requestAfter(response):
     existing_token = request.cookies.get(csrf_mw.COOKIE_NAME)
 
     if method in ('POST', 'PUT', 'PATCH', 'DELETE'):
-        # 文件上传为串行多请求：若每次上传完成都轮换 token，浏览器 cookie 写入与
-        # 下一个请求读取存在竞态，会让后续文件上传偶发 403 "上传错误"。
-        # 上传接口沿用现有 token（双提交校验仍然生效），不在此轮换。
-        if path in ('/files/upload_file', '/files/upload_chunk') and existing_token:
+        # 上传/文件列表等串行或高频请求：若每次都轮换 token，浏览器 cookie 写入与
+        # 下一个请求 header 读取存在竞态，会让批量上传偶发 403 "CSRF token 无效"。
+        # 这些路径沿用现有 token（双提交校验仍然生效），不在此轮换。
+        if path in csrf_mw.NO_ROTATE_PATHS and existing_token:
             csrf_mw.push_token(existing_token)
         else:
             token = csrf_mw.generate_token()  # 危险请求后轮换

@@ -18,8 +18,10 @@ HEADER_NAME = 'X-CSRF-Token'
 # Cookie 过期时间(秒), 滑动续期: 每次响应刷新, 闲置超过此时间才失效
 CSRF_COOKIE_MAX_AGE = 1800  # 30 分钟(金融级)
 
-# 服务端在 session 里保留最近 N 个 token, 容忍并发 AJAX 的轮换竞态
-CSRF_HISTORY_SIZE = 3
+# 服务端在 session 里保留最近 N 个 token, 容忍并发 AJAX 的轮换竞态。
+# 批量上传时每个文件完成后会刷新目录列表并轮换 token，窗口太小会把仍在飞行的
+# 请求所用 token 挤出去，导致后续上传 403，故放宽到 8。
+CSRF_HISTORY_SIZE = 8
 
 # 自动豁免的路径前缀 (GET/HEAD/OPTIONS 天然豁免, 这里处理 POST 豁免)
 # 注意：文件上传是高危写入操作，绝不豁免 CSRF；前端 upload.js 已注入 X-CSRF-Token。
@@ -31,6 +33,21 @@ EXEMPT_PREFIXES = (
 
 # 自动豁免的方法
 SAFE_METHODS = {'GET', 'HEAD', 'OPTIONS', 'TRACE'}
+
+# 不轮换 token 的路径（CSRF 校验照常，只是响应不生成新 token）。
+# 文件上传是串行多请求；文件列表等只读接口会被高频调用。这些路径轮换 token
+# 会让仍在飞行中的请求 header 与 cookie 不一致，造成批量上传随机 403。
+NO_ROTATE_PATHS = frozenset({
+    '/files/upload_file',
+    '/files/upload_chunk',
+    '/files/upload_segment',
+    '/files/get_dir',          # 文件列表：每个文件上传完成后都会调用
+    '/files/get_body',
+    '/files/get_last_body',
+    '/files/get_dir_size',
+    '/files/check_exists_files',
+    '/files/get_recycle_bin',
+})
 
 
 def is_exempt(path):
@@ -102,18 +119,31 @@ def verify_csrf(request_obj=None):
 
     if not cookie_token or not header_token:
         return False
+
+    valid_tokens = get_valid_tokens()
+
+    # 双提交: cookie == header
     try:
-        if not secrets.compare_digest(cookie_token, header_token):
-            return False
+        same = secrets.compare_digest(cookie_token, header_token)
     except Exception:
         return False
 
-    # 金融级增强: token 必须在服务端有效历史里 (防伪造 + 防重放)
-    valid_tokens = get_valid_tokens()
+    if not same:
+        # 批量上传场景：上一个文件完成后刷新目录(POST)会轮换 cookie，
+        # 但下一个文件的请求 header 已在飞行中带着旧 token。
+        # 只要 header token 仍在服务端有效历史窗口内，就认为请求来自本会话，放行。
+        # 这不会削弱防护：攻击者读不到 cookie，无法构造出历史中的 token 放 header。
+        if not valid_tokens:
+            return False
+        for vt in valid_tokens:
+            if secrets.compare_digest(header_token, vt):
+                return True
+        return False
+
+    # cookie == header 时, token 还必须在服务端历史里 (防伪造 + 防重放)
     if not valid_tokens:
         # 首次请求 session 还没历史, 双提交模式兜底 (SameSite=Lax 已能挡跨站)
         return True
-
     for vt in valid_tokens:
         if secrets.compare_digest(cookie_token, vt):
             return True

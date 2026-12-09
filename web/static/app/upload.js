@@ -249,12 +249,16 @@ function uploadStart(d) {
 					c.opt.disabled = false;
 					c.up.disabled = false;
 					c.file_input.disabled = false;
-					h.num = 0
-				}
-				if(!d) {
-					getFiles(getCookie("open_dir_path"));
-				} else{
-					d();
+					h.num = 0;
+					// 只在整批上传完成后刷新一次目录列表。
+					// 原来每个文件完成都调 getFiles()(POST /files/get_dir)，
+					// 会轮换 CSRF token，和下一个已在飞行的上传请求产生竞态，
+					// 导致"文件一多就报 CSRF token 无效"。
+					if(!d) {
+						getFiles(getCookie("open_dir_path"));
+					} else{
+						d();
+					}
 				}
 			};
 			var finishOk = function(msg) {
