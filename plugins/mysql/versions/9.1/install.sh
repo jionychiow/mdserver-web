@@ -118,27 +118,40 @@ Install_mysql()
 	fi
 
 	OPTIONS=''
-	# 优先使用系统 OpenSSL 开发包：MySQL 8.0+ 原生支持 OpenSSL 3.x，CMake 用
-	# FIND_PACKAGE(OpenSSL) 定位；原逻辑硬用 ${serverPath}/lib/openssl，
-	# 一旦该路径缺 include/openssl/ssl.h 就会 FATAL（"Wrong option or path for WITH_SSL"）。
-	install_ssl_dev() {
+	# MySQL 8.0+ 源码编译依赖系统开发库。原脚本把 libtirpc-dev 只写在
+	# ubuntu 专属分支，Debian 13 上整段跳过，CMake 会 FATAL:
+	# "Could not find rpc/rpc.h in /usr/include or /usr/include/tirpc"。
+	install_build_deps() {
 		case "$OSNAME" in
-			debian|ubuntu) apt-get install -y libssl-dev >/dev/null 2>&1 || true ;;
-			centos|fedora|rocky|alma) yum install -y openssl-devel >/dev/null 2>&1 || true ;;
-			opensuse) zypper install -y libopenssl-devel >/dev/null 2>&1 || true ;;
-			arch) pacman -Sy --noconfirm openssl >/dev/null 2>&1 || true ;;
+			debian|ubuntu)
+				for pkg in libssl-dev libtirpc-dev libaio-dev libnuma-dev libcurl4-openssl-dev libudev-dev libgssglue-dev pkg-config bison; do
+					apt-get install -y "$pkg" >/dev/null 2>&1 || true
+				done
+				;;
+			centos|fedora|rocky|alma)
+				for pkg in openssl-devel libtirpc-devel libaio-devel numactl-devel libcurl-devel libudev-devel libgssglue-devel pkgconfig bison; do
+					yum install -y "$pkg" >/dev/null 2>&1 || true
+				done
+				;;
+			opensuse)
+				for pkg in libopenssl-devel libtirpc-devel libaio-devel libnuma-devel libcurl-devel libudev-devel; do
+					zypper install -y "$pkg" >/dev/null 2>&1 || true
+				done
+				;;
+			arch)
+				for pkg in openssl libtirpc libaio numactl curl; do
+					pacman -Sy --noconfirm "$pkg" >/dev/null 2>&1 || true
+				done
+				;;
 		esac
 	}
+	install_build_deps
+
+	# ----- OpenSSL: 优先用系统库（MySQL 8.0+ 原生支持 OpenSSL 3.x）-----
 	HAVE_SYS_SSL=0
 	if { command -v pkg-config >/dev/null 2>&1 && pkg-config --exists openssl; } || \
 	   [ -f /usr/include/openssl/ssl.h ] || [ -f /usr/include/x86_64-linux-gnu/openssl/ssl.h ]; then
 		HAVE_SYS_SSL=1
-	else
-		install_ssl_dev
-		if { command -v pkg-config >/dev/null 2>&1 && pkg-config --exists openssl; } || \
-		   [ -f /usr/include/openssl/ssl.h ] || [ -f /usr/include/x86_64-linux-gnu/openssl/ssl.h ]; then
-			HAVE_SYS_SSL=1
-		fi
 	fi
 	if [ "$HAVE_SYS_SSL" = "1" ];then
 		OPTIONS="-DWITH_SSL=system"
@@ -147,12 +160,23 @@ Install_mysql()
 		cd ${rootPath}/plugins/php/lib && /bin/bash openssl.sh
 		CUSTOM_SSL="${serverPath}/lib/openssl"
 		if [ -f "${CUSTOM_SSL}/include/openssl/ssl.h" ];then
-			export PKG_CONFIG_PATH="${CUSTOM_SSL}/lib/pkgconfig"
+			export PKG_CONFIG_PATH="${CUSTOM_SSL}/lib/pkgconfig:${PKG_CONFIG_PATH}"
 			OPTIONS="-DWITH_SSL=${CUSTOM_SSL}"
 		else
 			echo "未找到 OpenSSL 开发包，且自定义 OpenSSL 编译未生成 ssl.h，终止安装"
 			exit 1
 		fi
+	fi
+
+	# ----- librpc: CMake 用 pkg-config 定位 libtirpc，缺 rpc/rpc.h 会 FATAL -----
+	HAVE_TIRPC=0
+	if { command -v pkg-config >/dev/null 2>&1 && pkg-config --exists libtirpc; } || \
+	   [ -f /usr/include/tirpc/rpc/rpc.h ] || [ -f /usr/include/rpc/rpc.h ]; then
+		HAVE_TIRPC=1
+	fi
+	if [ "$HAVE_TIRPC" != "1" ];then
+		echo "未找到 libtirpc 开发包(rpc/rpc.h)，请安装 libtirpc-dev 后重试，终止安装"
+		exit 1
 	fi
 
 	WHERE_DIR_GCC=/usr/bin/gcc
