@@ -256,7 +256,7 @@ function myPerfOpt() {
 
 
         var memCon = '<div class="conf_p" style="margin-bottom:0">\
-                        <div style="border-bottom:#ccc 1px solid;padding-bottom:10px;margin-bottom:10px"><span><b>最大使用内存: </b></span>\
+                        <div style="border-bottom:#ccc 1px solid;padding-bottom:10px;margin-bottom:10px"><span><b>内存方案: </b></span>\
                         <select class="bt-input-text" name="mysql_set" style="margin-left:-4px">\
                             <option value="0">请选择</option>\
                             <option value="1">1-2GB</option>\

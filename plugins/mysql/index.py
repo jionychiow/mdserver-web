@@ -573,59 +573,74 @@ def initMysqlPwd():
     return True
 
 def initMysql8Pwd():
+    """初始化 MySQL 8+/9+/26+ 的 root 密码。
+
+    旧实现有三个致命问题，导致面板保存的密码与数据库实际密码不一致（后续全部 1045）：
+    1) mysqladmin password 子命令在 MySQL 8.4+ 已移除；
+    2) 直接 UPDATE mysql.user 在 MySQL 8+ 已被禁止（ERROR 1064/）。
+    3) 无论 SQL 是否执行成功，都无条件把随机密码写入 config。
+
+    新实现：--initialize-insecure 后 root 为空密码，直接用空密码连接执行
+    ALTER USER（MySQL 官方推荐方式），逐台 host 设置，验证成功后再写入 config。
+    """
     time.sleep(8)
 
-
     auth_policy = getAuthPolicy()
-
     serverdir = getServerDir()
     myconf = serverdir + "/etc/my.cnf"
-
+    mysql_bin = serverdir + '/bin/mysql'
     pwd = mw.getRandomString(16)
+    pwd_sql = pwd.replace("'", "''")
+
+    # 逐个 root host 设置密码（避免只改 localhost 导致其它 host 仍是旧密码）
+    cmd_hosts = mysql_bin + ' --defaults-file=' + myconf + \
+        ' -uroot -N -s -e "select host from mysql.user where user=\'root\'"'
+    hosts_data = mw.execShell(cmd_hosts)
+    hosts = []
+    for h in (hosts_data[0] if hosts_data else '').split('\n'):
+        h = h.strip()
+        if h != '':
+            hosts.append(h)
+    if len(hosts) == 0:
+        hosts = ['localhost', '127.0.0.1', '::1']
 
     alter_root_pwd = 'flush privileges;'
-
-    alter_root_pwd = alter_root_pwd + \
-        "UPDATE mysql.user SET authentication_string='' WHERE user='root';"
-    alter_root_pwd = alter_root_pwd + "flush privileges;"
-    alter_root_pwd = alter_root_pwd + \
-        "alter user 'root'@'localhost' IDENTIFIED by '" + pwd + "';"
-    alter_root_pwd = alter_root_pwd + \
-        "alter user 'root'@'localhost' IDENTIFIED WITH "+auth_policy+" by '" + pwd + "';"
-    alter_root_pwd = alter_root_pwd + "flush privileges;"
-
-    cmd_pass = serverdir + '/bin/mysqladmin --defaults-file=' + \
-        myconf + ' -uroot password root'
-    data = mw.execShell(cmd_pass)
-    # print(cmd_pass)
-    # print(data)
+    for h in hosts:
+        # MySQL 8.4+ 起 mysql_native_password 已移除；统一用配置里的认证插件
+        alter_root_pwd += "alter user 'root'@'" + h + \
+            "' IDENTIFIED WITH " + auth_policy + " by '" + pwd_sql + "';"
+    alter_root_pwd += "flush privileges;"
 
     tmp_file = "/tmp/mysql_init_tmp.log"
     mw.writeFile(tmp_file, alter_root_pwd)
-    cmd_pass = serverdir + '/bin/mysql --defaults-file=' + \
-        myconf + ' -uroot -proot < ' + tmp_file
-
+    # 初始化后 root 为空密码，不能用 -p 传任何密码（否则 1045）
+    cmd_pass = mysql_bin + ' --defaults-file=' + myconf + ' -uroot < ' + tmp_file
     data = mw.execShell(cmd_pass)
-    os.remove(tmp_file)
+    try:
+        os.remove(tmp_file)
+    except Exception:
+        pass
 
-    # 删除测试数据库
-    drop_test_db = serverdir + '/bin/mysql  --defaults-file=' + \
-        myconf + ' -uroot -p"' + pwd + '" -e "drop database test";'
-    mw.execShell(drop_test_db)
+    err = (data[1] if data and len(data) > 1 else '')
+    if 'ERROR' in err.upper():
+        mw.writeLog('MySQL初始化', '设置root密码失败:' + err[-500:])
+        return False
+
+    # 用新密码验证连接，确认真的生效后再写入 config
+    verify = mysql_bin + ' --defaults-file=' + myconf + \
+        ' -uroot -p' + mw.quote(pwd) + ' -e "select 1"'
+    vdata = mw.execShell(verify)
+    if vdata and len(vdata) > 1 and 'ERROR' in vdata[1].upper():
+        mw.writeLog('MySQL初始化', 'root密码验证失败:' + vdata[1][-500:])
+        return False
+
+    # 删除测试数据库与匿名账户（失败不影响主流程）
+    mw.execShell(mysql_bin + ' --defaults-file=' + myconf +
+                 ' -uroot -p' + mw.quote(pwd) + ' -e "drop database if exists test;"')
+    mw.execShell(mysql_bin + ' --defaults-file=' + myconf +
+                 ' -uroot -p' + mw.quote(pwd) + " -e \"delete from mysql.user where user='';flush privileges;\"")
 
     pSqliteDb('config').where('id=?', (1,)).save('mysql_root', (pwd,))
-
-    # 删除冗余账户
-    hostname = mw.execShell('hostname')[0].strip()
-    if hostname != 'localhost':
-        drop_hostname =  serverdir + '/bin/mysql  --defaults-file=' + \
-            myconf + ' -uroot -p"' + pwd + '" -e "drop user \'\'@\'' + hostname + '\'";'
-        mw.execShell(drop_hostname)
-
-        drop_root_hostname =  serverdir + '/bin/mysql  --defaults-file=' + \
-            myconf + ' -uroot -p"' + pwd + '" -e "drop user \'root\'@\'' + hostname + '\'";'
-        mw.execShell(drop_root_hostname)
-
     return True
 
 
@@ -1724,36 +1739,55 @@ def setRootPwd(version=''):
                 pass
         return mw.returnJson(True, '【强制】数据库root密码修改成功!')
     
+    # 普通改密依赖当前保存的密码能连上数据库。若初始化时密码写错（1045/using password），
+    # 普通路径必然失败。此时自动回退到跳过权限校验的强制重置，避免用户点"提交"只看到 1045。
+    def _fallback_force():
+        if setRootPwdForce(password, version):
+            pSqliteDb('config').where('id=?', (1,)).save('mysql_root', (password,))
+            return mw.returnJson(True, '当前密码已失效，已自动强制重置root密码成功!')
+        return mw.returnJson(False, '当前密码已失效，自动重置也失败，请检查MySQL运行状态后点【修复】!')
+
     try:
         pdb = pMysqlDb()
         result = pdb.query("show databases")
         isError = isSqlError(result)
         if isError != None:
+            # 只有密码类错误才自动强推，其它错误原样返回
+            err_txt = str(isError)
+            if '1045' in err_txt or 'using password' in err_txt or '密码错误' in err_txt or '连接错误' in err_txt:
+                return _fallback_force()
             return isError
-
-        if version.find('5.7') > -1 or mw.inArray(getMdb8Ver(), version):
-            try:
-                rows = pdb.query("select host from mysql.user where user='root'")
-                hosts = [str(r['host']) for r in rows if 'host' in r]
-            except Exception:
-                hosts = []
-            if len(hosts) == 0:
-                hosts = ['localhost', '127.0.0.1']
-            for h in hosts:
-                try:
-                    pdb.execute("ALTER USER %s@%s IDENTIFIED BY %s", ('root', h, password))
-                except Exception as e:
-                    pass
-        else:
-            try:
-                pdb.execute("update mysql.user set Password=password(%s) where User='root'", (password,))
-            except Exception as e:
-                pass
-            
-        pSqliteDb('config').where('id=?', (1,)).save('mysql_root', (password,))
-        return mw.returnJson(True, '数据库root密码修改成功!')
     except Exception as ex:
-        return mw.returnJson(False, '修改错误:' + str(ex))
+        err_txt = str(ex)
+        if '1045' in err_txt or 'using password' in err_txt or 'Access denied' in err_txt:
+            return _fallback_force()
+        return mw.returnJson(False, '修改错误:' + err_txt)
+
+    changed = True
+    if version.find('5.7') > -1 or mw.inArray(getMdb8Ver(), version):
+        try:
+            rows = pdb.query("select host from mysql.user where user='root'")
+            hosts = [str(r['host']) for r in rows if 'host' in r]
+        except Exception:
+            hosts = []
+        if len(hosts) == 0:
+            hosts = ['localhost', '127.0.0.1', '::1']
+        for h in hosts:
+            try:
+                pdb.execute("ALTER USER %s@%s IDENTIFIED BY %s", ('root', h, password))
+            except Exception as e:
+                changed = False
+    else:
+        try:
+            pdb.execute("update mysql.user set Password=password(%s) where User='root'", (password,))
+        except Exception as e:
+            changed = False
+
+    # 只有真正改成功后才写入本地记录；否则保留旧记录并报错，避免"显示成功但没落库"
+    if not changed:
+        return _fallback_force()
+    pSqliteDb('config').where('id=?', (1,)).save('mysql_root', (password,))
+    return mw.returnJson(True, '数据库root密码修改成功!')
 
 
 def setUserPwd(version=''):
