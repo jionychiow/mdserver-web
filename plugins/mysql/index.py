@@ -296,8 +296,25 @@ def status(version=''):
     if not os.path.exists(path):
         return 'stop'
 
-    pid = getPidFile()
-    if not os.path.exists(pid):
+    try:
+        pid = getPidFile()
+    except Exception:
+        return 'stop'
+    if not pid or not os.path.exists(pid):
+        return 'stop'
+
+    # 修正"假开启"：pid 文件存在并不代表进程还活着。进程异常退出后 pid 文件
+    # 可能残留，仅凭文件判断会让面板显示"开启"，而数据库实际根本连不上。
+    # 用 kill -0 确认进程真实存活，避免误导用户（对应管理页状态显示问题）。
+    try:
+        pid_val = mw.readFile(pid).strip().split()
+        if not pid_val or not pid_val[0].isdigit():
+            return 'stop'
+        alive = mw.execShell('kill -0 ' + pid_val[0] + ' 2>/dev/null && echo 1')
+        out = alive[0] if isinstance(alive, (list, tuple)) else alive
+        if not out or str(out).strip() != '1':
+            return 'stop'
+    except Exception:
         return 'stop'
 
     return 'start'
