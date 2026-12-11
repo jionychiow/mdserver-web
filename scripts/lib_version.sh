@@ -12,6 +12,7 @@
 #   mw_ver_mysql <系列>          如 8.4 -> 8.4.13   （MySQL 官网）
 #   mw_ver_mysql_all             输出所有可用系列
 #   mw_ver_php <主版本>          如 8.6 -> 8.6.0    （php.net 官方 JSON）
+#   mw_ver_phpmyadmin            如 5.2.3           （phpmyadmin.net 官方 files 页）
 #   mw_ver_openresty             如 1.31.9.1        （openresty.org）
 #   mw_ver_refresh               清空探测缓存，强制重新获取
 #
@@ -96,6 +97,16 @@ mw_ver_php() {
     body=$(_mw_ver_fetch "php" "https://www.php.net/releases/?json") || return 1
     ver=$(printf '%s' "$body" | grep -oE "php-${major//./\\.}\\.[0-9]+\\.tar\\.(gz|xz)" \
           | head -1 | sed -E 's/^php-//; s/\.tar\.(gz|xz)$//')
+    [ -n "$ver" ] || return 1
+    echo "$ver"
+}
+
+# phpMyAdmin：官网 files 页解析最新版本（只保留稳定版，排除 -rc/-beta/-snapshot）
+mw_ver_phpmyadmin() {
+    local body ver
+    body=$(_mw_ver_fetch "phpmyadmin" "https://www.phpmyadmin.net/files/") || return 1
+    ver=$(printf '%s' "$body" | grep -oE 'phpMyAdmin-[0-9]+\.[0-9]+\.[0-9]+-all-languages' \
+          | sed 's/phpMyAdmin-//; s/-all-languages//' | sort -uV | tail -1)
     [ -n "$ver" ] || return 1
     echo "$ver"
 }
