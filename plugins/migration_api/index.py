@@ -938,7 +938,7 @@ def get_src_config(args):
         data['webserver'] = 'OpenResty'
     data['php'] = []
     phpversions = ['52', '53', '54', '55', '56', '70', '71',
-                   '72', '73', '74', '80', '81', '82', '83', '84', '85']
+                   '72', '73', '74', '80', '81', '82', '83', '84', '85', '86']
     phpPath = sdir + '/php/'
     for pv in phpversions:
         if not os.path.exists(phpPath + pv + '/bin/php'):

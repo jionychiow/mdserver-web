@@ -66,24 +66,44 @@ def getHomePage():
 
 
 def getPhpVer(expect=55):
+    """为 phpMyAdmin 选择绑定的 PHP 版本。
+
+    phpMyAdmin 5.2.x 官方支持 PHP 7.2 ~ <8.4。旧实现有两处 bug：
+      1) `t == expect` 用字符串与整数比较，永远为 False；
+      2) 用带点号的 '5.5' 去匹配两位版本号 '55'，永远匹配不到。
+    结果总是退回第一个已安装版本，可能绑到 PHP 8.4/8.5/8.6，
+    导致 phpMyAdmin 报弃用错误或白屏。
+
+    新逻辑：优先取官方兼容区间(8.3→7.2)中已安装的最高版本；
+    没有则取低于 8.4 的最低已装版本兜底；再没有才用 8.4+ 的最低版本。
+    """
     php_vers = MwSites.instance().getPhpVersion()
-    v = php_vers['data']
-    is_find = False
-    for i in range(len(v)):
-        t = str(v[i]['version'])
-        if (t == expect):
-            is_find = True
-            return str(t)
-        expect_str = str(expect)
-        new_ex = expect_str[0:1]+"."+expect_str[1:2]
-        if t.find(new_ex) > -1:
-            is_find = True
-            return str(t)
-    if not is_find:
-        if len(v) > 1:
-            return v[1]['version']
-        return v[0]['version']
-    return str(expect)
+    if isinstance(php_vers, dict) and 'data' in php_vers:
+        v = php_vers['data']
+    else:
+        v = php_vers
+
+    installed = []
+    for item in v:
+        t = str(item['version']).strip().replace('.', '')
+        if t.isdigit() and len(t) == 2 and t != '00':
+            installed.append(int(t))
+
+    if not installed:
+        return str(expect)
+
+    # phpMyAdmin 5.2.x 官方完全兼容区间 7.2 ~ 8.3，从高到低取已装的最高版本
+    for pv in (83, 82, 81, 80, 74, 73, 72):
+        if pv in installed:
+            return str(pv)
+
+    # 没有完全兼容版本：优先低于 8.4 的已装版本（5.x / 7.0 / 7.1 等）
+    lower = [p for p in installed if p < 84]
+    if lower:
+        return str(min(lower)).zfill(2)
+
+    # 只剩 >=8.4（如 8.6），取最低的，尽量减少弃用告警影响
+    return str(min(installed)).zfill(2)
 
 
 def getCachePhpVer():
