@@ -88,6 +88,36 @@ def push_token(token):
         pass
 
 
+def get_session_token():
+    """获取会话级稳定 CSRF token；会话尚无则生成一次并写入历史窗口。
+
+    设计要点（修复"随时出现 CSRF token 无效"的根因）：
+      旧实现在 after_request 里对每次 POST/PUT/PATCH/DELETE 都生成一个全新 token
+      并写回 cookie，而前端在请求发出时才从 cookie 读 token 放 header。面板首页/监控页
+      会并发发很多请求，并发数一旦超过 CSRF_HISTORY_SIZE，先发出的请求 header 带着旧
+      token，撞上已被后续响应轮换掉的 cookie，旧 token 被挤出历史窗口 -> 403。
+
+    稳定 token 方案：整个登录会话只用一个 token，不随单个请求轮换，cookie 与 header
+    永远一致，从根本上消除竞态。安全性不降低：
+      - 双提交(cookie == header) + session 中 token 校验仍然生效；
+      - SameSite=Lax + 自定义请求头本身即构成 CSRF 防护；
+      - 登录/退出时 session.clear() 会清掉 token，下次访问自动生成新 token，
+        仍具备会话固定(session fixation)防护。
+    """
+    from flask import session
+    try:
+        token = session.get('_csrf_token')
+        if not token:
+            token = generate_token()
+            session['_csrf_token'] = token
+        # 历史窗口至少包含当前 token，兼容仍在飞行中的旧请求兜底校验
+        if token not in get_valid_tokens():
+            push_token(token)
+        return token
+    except Exception:
+        return ''
+
+
 def set_csrf_cookie(response, token=None):
     """把 token 写入 cookie (httponly=False 让 JS 可读), 带 max_age 滑动续期"""
     if token is None:
@@ -178,9 +208,13 @@ def apply_csrf_before_request():
     if verify_csrf():
         return None
 
-    # 校验失败 -> 403 JSON
+    # 校验失败 -> 403 JSON, 附带当前稳定 token 供前端自愈重放(无需手动刷新)。
+    # 用 get_session_token() 而非新生成, 保证响应体 token 与 after_request
+    # 写入的 cookie 完全一致(同一个会话稳定 token), 前端同步后重放即可通过。
     import core.mw as mw
     from flask import make_response
-    resp = make_response(mw.returnJson(False, 'CSRF token 无效, 请刷新页面重试!'), 403)
+    sync_token = get_session_token()
+    resp = make_response(mw.returnJson(False, 'CSRF token 无效, 请刷新页面重试!',
+                                       {'csrf_token': sync_token}), 403)
     resp.headers['Content-Type'] = 'application/json; charset=utf-8'
     return resp

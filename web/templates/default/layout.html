@@ -103,6 +103,21 @@
                             try{
                                 var j = JSON.parse(xhr.responseText);
                                 if(j && j.msg && j.msg.indexOf('CSRF')>-1){
+                                    // CSRF token 失效自愈: 后端在 403 响应体里回传当前
+                                    // 稳定 token, 同步到 cookie 后静默重放原请求一次。
+                                    // 用 __csrfRetry 标志防止 token 持续无效时死循环。
+                                    var newTk = j.data && j.data.csrf_token;
+                                    var st = this;
+                                    st.headers = st.headers || {};
+                                    // 用 header 携带重试标志(会随 settings 复制), 避免死循环
+                                    var retried = st.headers['X-CSRF-Retry'];
+                                    if(newTk && !retried){
+                                        $.cookie('csrf_token', newTk, {path:'/'});
+                                        st.headers['X-CSRF-Token'] = newTk;
+                                        st.headers['X-CSRF-Retry'] = '1';
+                                        $.ajax(st);
+                                        return;
+                                    }
                                     layer.msg(j.msg, {icon: 2, time: 3000});
                                 }
                             }catch(e){}

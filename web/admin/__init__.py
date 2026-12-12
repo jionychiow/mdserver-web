@@ -213,32 +213,18 @@ def requestAfter(response):
     response.headers.setdefault('Referrer-Policy', 'strict-origin-when-cross-origin')
     response.headers.setdefault('Permissions-Policy', 'geolocation=(), microphone=(), camera=()')
 
-    # csrf_token cookie 金融级策略:
-    #   危险方法(POST/PUT/PATCH/DELETE)成功后轮换 token
-    #   安全方法(GET 等)复用现有 token + 滑动续期
-    #   session 里保留最近 N 个 token, 容忍并发 AJAX 的轮换竞态
-    #   只在必要时设置 cookie (cookie 不存在或 token 变化时), 避免静态资源重复写
-    method = (request.method or 'GET').upper()
-    path = request.path or '/'
-    existing_token = request.cookies.get(csrf_mw.COOKIE_NAME)
-
-    if method in ('POST', 'PUT', 'PATCH', 'DELETE'):
-        # 上传/文件列表等串行或高频请求：若每次都轮换 token，浏览器 cookie 写入与
-        # 下一个请求 header 读取存在竞态，会让批量上传偶发 403 "CSRF token 无效"。
-        # 这些路径沿用现有 token（双提交校验仍然生效），不在此轮换。
-        if path in csrf_mw.NO_ROTATE_PATHS and existing_token:
-            csrf_mw.push_token(existing_token)
-        else:
-            token = csrf_mw.generate_token()  # 危险请求后轮换
-            csrf_mw.push_token(token)
-            csrf_mw.set_csrf_cookie(response, token)
-    elif not existing_token:
-        token = csrf_mw.generate_token()  # 首次请求
-        csrf_mw.push_token(token)
-        csrf_mw.set_csrf_cookie(response, token)
-    else:
-        # 安全请求且 cookie 已存在: 复用 token, 不重新设置 cookie (减少响应头)
-        csrf_mw.push_token(existing_token)
+    # CSRF 会话级稳定 token（修复"随时出现 CSRF token 无效"的根因）:
+    #   旧实现每次 POST/PUT/PATCH/DELETE 都 generate_token() 轮换 cookie，
+    #   而前端在请求发出时才从 cookie 读 token 放 header。面板并发 AJAX 很多，
+    #   并发数超过历史窗口时先发出的请求 header 带旧 token，撞上被轮换的 cookie，
+    #   旧 token 被挤出历史 -> 403。改为整个会话只用一个稳定 token：
+    #     - token 值不随请求变化，cookie 与 header 永远一致，无竞态；
+    #     - 每次响应重写同名 cookie 仅用于滑动续期(30min)，值不变，不会错配；
+    #     - 登录/退出 session.clear() 会清掉 token，下次访问自动生成新的，
+    #       仍具备会话固定防护。双提交 + session 校验照常生效，安全性不降低。
+    token = csrf_mw.get_session_token()
+    if token:
+        csrf_mw.set_csrf_cookie(response, token)  # 值稳定 + 滑动续期
 
     return response
 
